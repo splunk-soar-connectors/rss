@@ -14,16 +14,46 @@
 # and limitations under the License.
 import re
 import socket
+from ipaddress import IPv4Address, IPv6Address
+from unicodedata import bidirectional, normalize
+from urllib.parse import unquote, urlsplit
 
 import phantom.app as phantom
 import phantom.utils as ph_utils
+
+try:
+    import idna
+except ImportError:
+    idna = None
 
 
 _container_common = {
     "run_automation": False  # Don't run any playbooks, when this artifact is added
 }
 
-URI_REGEX = r"http[s]?://(?:[a-zA-Z]|[0-9]|[$-_@.&+#~]|[!*\(\),]|[^ -@[-`{-~\s]|(?:%[0-9a-fA-F][0-9a-fA-F]))+"
+PROSE_WRAPPERS = {'"': '"', "'": "'", "`": "`", "<": ">", "(": ")", "[": "]", "{": "}", "“": "”", "‘": "’"}
+PROSE_QUOTES = ('"', "'", "`", "“", "‘")
+PROSE_QUOTE_CLOSERS = tuple(PROSE_WRAPPERS[quote] for quote in PROSE_QUOTES)
+PROSE_OPENERS = "".join(PROSE_WRAPPERS)
+MAX_PROSE_WRAPPERS = 8
+PROSE_SPACE = r"\t\n\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"
+# A prose candidate starts at the beginning of a token, including any wrappers.
+URI_REGEX = rf"(?<![^{PROSE_SPACE}])[{re.escape(PROSE_OPENERS)}]{{0,{MAX_PROSE_WRAPPERS}}}https?://[^{PROSE_SPACE}]+"
+COMBINED_PROSE_URL = re.compile(r",https?://", re.IGNORECASE | re.ASCII)
+PROSE_PARENTHESES = re.compile(r"[()]")
+PROSE_BRACKETS = re.compile(r"[\[\]]")
+URI_SCHEME = re.compile(r"https?://", re.IGNORECASE | re.ASCII)
+AUTHORITY_END = re.compile(r"[/?#]")
+# Bound the input retained by the component parser without limiting paths or queries.
+MAX_AUTHORITY_LENGTH = 4096
+INVALID_URI_CHARACTER = re.compile(r"[^A-Za-z0-9._~:/?#\[\]@!$%&'()*+,;=\u0080-\U0010ffff-]")
+INVALID_PERCENT_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+HOST_DELIMITERS = re.compile(r"[\s#%/:<>?@\[\]\\^|]")
+BRACKETED_IPV6 = re.compile(r"\[([0-9A-Fa-f:.]+)\](?::[0-9]+)?")
+DNS_DOTS = str.maketrans("。．｡", "...")
+UNICODE_JOINERS = str.maketrans("", "", "\u200c\u200d")
+DNS_LABEL = re.compile(rb"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+HTML_WHITESPACE = " \t\n\r\f"
 EMAIL_REGEX = r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"
 EMAIL_REGEX2 = r'".*"@[A-Z0-9.-]+\.[A-Z]{2,}\b'
 HASH_REGEX = r"\b[0-9a-fA-F]{32}\b|\b[0-9a-fA-F]{40}\b|\b[0-9a-fA-F]{64}\b"
@@ -59,9 +89,22 @@ IPV6_REGEX += (
 IPV6_REGEX = IPV6_REGEX.removesuffix(r"\s*") + r"(?![0-9A-Fa-f:])"
 
 
+def _url_authority(url):
+    scheme = URI_SCHEME.match(url)
+    if not scheme:
+        return None
+    limit = scheme.end() + MAX_AUTHORITY_LENGTH
+    delimiter = AUTHORITY_END.search(url, scheme.end(), limit + 1)
+    end = delimiter.start() if delimiter else len(url)
+    return url[:end] if end <= limit else None
+
+
 def _extract_domain_from_url(url):
+    authority = _url_authority(url)
+    if authority is None:
+        return None
     try:
-        domain = phantom.get_host_from_url(url)
+        domain = phantom.get_host_from_url(authority)
     except ValueError:
         return None
     if domain and not _is_ip(domain):
@@ -79,18 +122,124 @@ def _is_ip(input_ip):
     return False
 
 
+def _balanced_delimiters(url, delimiters, opener):
+    depth = 0
+    for match in delimiters.finditer(url):
+        depth += 1 if match.group() == opener else -1
+        if depth < 0:
+            return False
+    return depth == 0
+
+
 def _clean_url(url):
-    url = url.strip(">),.]\r\n")
+    start = 0
+    while url[start:start + 1] in PROSE_WRAPPERS:
+        if start == MAX_PROSE_WRAPPERS:
+            return None
+        start += 1
+    openers = url[:start]
+    if openers:
+        closers = "".join(PROSE_WRAPPERS[opener] for opener in reversed(openers))
+        url = url.rstrip(".,;:!?")
+        if not url.endswith(closers):
+            return None
+        candidate = url[start:-len(closers)]
+        if openers[-1] in PROSE_QUOTES:
+            return None if candidate.endswith(closers[0]) else candidate
+    else:
+        if COMBINED_PROSE_URL.search(url):
+            return None
+        candidate = url.rstrip(".,")
+        suffix = url[len(candidate):]
+        if "," in suffix or (suffix and ("?" in url or "#" in url)):
+            return None
+        if suffix and candidate.endswith("/"):
+            if suffix not in (".", ".."):
+                return None
+            candidate = url
+    inner_angle = openers.endswith("<")
+    if candidate.endswith(PROSE_QUOTE_CLOSERS) and not (inner_angle and candidate.endswith(("'", "’"))):
+        return None
+    if candidate.endswith("]") and not _balanced_delimiters(candidate, PROSE_BRACKETS, "["):
+        return None
+    check_parentheses = not inner_angle and (not openers or "(" in openers)
+    if check_parentheses and not _balanced_delimiters(candidate, PROSE_PARENTHESES, "("):
+        return None
+    return candidate
 
-    # Check before splicing, find returns -1 if not found
-    # _and_ you will end up splicing on -1 (incorrectly)
-    if "<" in url:
-        url = url[: url.find("<")]
 
-    if ">" in url:
-        url = url[: url.find(">")]
+def _encode_dns_host(host):
+    host = host.translate(DNS_DOTS)
+    labels = host.lower().split(".")
+    if host.isascii() and not any(label.startswith("xn--") for label in labels):
+        return host.encode("ascii").removesuffix(b".")
+    if idna is None or "xn--" in labels:
+        return b""
+    try:
+        mapped_host = idna.uts46_remap(host, std3_rules=True, transitional=False)
+        encoded_labels = []
+        decoded_labels = []
+        for label in mapped_host.removesuffix(".").split("."):
+            # A DNS wire label cannot fit more than 63 mapped code points.
+            if len(label) > 63:
+                return b""
+            if label.startswith("xn--"):
+                encoded = label.encode("ascii")
+                decoded = idna.ulabel(encoded)
+                if idna.alabel(decoded) != encoded:
+                    return b""
+            else:
+                decoded = label
+                encoded = label.encode("ascii") if label.isascii() else idna.alabel(label)
+            encoded_labels.append(encoded)
+            decoded_labels.append(decoded)
+        if any(bidirectional(char) in ("R", "AL", "AN") for label in decoded_labels for char in label):
+            for label in decoded_labels:
+                idna.check_bidi(label, check_ltr=True)
+        return b".".join(encoded_labels)
+    except IndexError:
+        # Older idna versions can raise IndexError for malformed labels.
+        return b""
 
-    return url
+
+def _is_valid_url(url):
+    authority = _url_authority(url)
+    if authority is None:
+        return False
+    if url.count("#") > 1 or INVALID_URI_CHARACTER.search(url) or INVALID_PERCENT_ESCAPE.search(url):
+        return False
+    if not url.isprintable():
+        # Hostname joiners still need IDNA context checks. Userinfo must be printable.
+        userinfo, _, host_port = authority.rpartition("@")
+        if (userinfo and not userinfo.isprintable()) or not host_port.translate(UNICODE_JOINERS).isprintable():
+            return False
+        if len(url) > len(authority) and not url[len(authority):].translate(UNICODE_JOINERS).isprintable():
+            return False
+    try:
+        parts = urlsplit(authority)
+        if parts.netloc.count("@") > 1:
+            return False
+        host_port = parts.netloc.rpartition("@")[2]
+        if host_port.startswith("["):
+            literal = BRACKETED_IPV6.fullmatch(host_port)
+            if literal is None:
+                return False
+            IPv6Address(literal.group(1))
+        else:
+            # Preserve the original spelling for IDNA mapping and validation.
+            host = unquote(host_port.partition(":")[0], errors="strict")
+            if not host.translate(UNICODE_JOINERS).isprintable() or HOST_DELIMITERS.search(normalize("NFKC", host)):
+                return False
+            encoded_host = _encode_dns_host(host)
+            encoded_labels = encoded_host.split(b".")
+            if len(encoded_host) > 253 or not all(DNS_LABEL.fullmatch(label) for label in encoded_labels):
+                return False
+            if len(encoded_labels) == 4 and all(label.isdigit() for label in encoded_labels):
+                IPv4Address(encoded_host.decode("ascii"))
+        port = parts.port
+        return port is None or 0 <= port <= 65535
+    except (ValueError, OverflowError):
+        return False
 
 
 def is_ipv6(input_ip):
@@ -116,6 +265,7 @@ class TextIOCParser:
             "pattern": URI_REGEX,
             "name": "URL Artifact",
             "clean": _clean_url,  # Additional cleaning of data from regex (Should return a string)
+            "validator": _is_valid_url,
             "subtypes": [  # Additional IOCs to find in a matched one
                 # If you really wanted to, you could also have subtypes in the subtypes
                 {
@@ -167,9 +317,9 @@ class TextIOCParser:
             sub_val = callback(value)
             self._pass_over_value(artifacts, sub_val, subtype)
 
-    def _pass_over_value(self, artifacts, value, ioc):
+    def _pass_over_value(self, artifacts, value, ioc, *, prose=True):
         validator = ioc.get("validator")
-        clean = ioc.get("clean")
+        clean = ioc.get("clean") if prose else None
         subtypes = ioc.get("subtypes", [])
         if not value:
             return
@@ -177,16 +327,25 @@ class TextIOCParser:
             return
         if clean:
             value = clean(value)
-        if validator and not validator(value):
+        if not value or value in self.found_values or (validator and not validator(value)):
             return
         self._create_artifact(artifacts, value, ioc["cef"], ioc["name"])
         for st in subtypes:
             self._parse_ioc_subtype(artifacts, value, st)
 
-    def parse_to_artifacts(self, text):
+    def parse_to_artifacts(self, text, *, url_text=None, link_destinations=()):
         artifacts = []
+        all_text = " ".join((text, *link_destinations)) if link_destinations else text
+        if url_text is None:
+            url_text = text
+        destinations = [value.strip(HTML_WHITESPACE) for value in link_destinations]
         for ioc in self.patterns:
+            is_url = ioc["cef"] == "requestURL"
             regexp = re.compile(ioc["pattern"], re.IGNORECASE)
-            for match in regexp.finditer(text):
-                self._pass_over_value(artifacts, match.group(0).strip(), ioc)
+            for match in regexp.finditer(url_text if is_url else all_text):
+                value = match.group(0) if is_url else match.group(0).strip()
+                self._pass_over_value(artifacts, value, ioc)
+            if is_url:
+                for destination in destinations:
+                    self._pass_over_value(artifacts, destination, ioc, prose=False)
         return artifacts

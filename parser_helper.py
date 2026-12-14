@@ -18,7 +18,7 @@ from parser import TextIOCParser
 import magic
 import phantom.app as phantom
 from bs4 import BeautifulSoup
-from bs4.element import Comment
+from bs4.element import Comment, NavigableString, Tag
 
 
 MAGIC_FORMATS = [(re.compile("^HTML "), "html"), (re.compile("(ASCII|Unicode) text"), "txt")]
@@ -32,18 +32,32 @@ def visible_tags(element):
     return True
 
 
-def _html_to_text(html_text):
+def _html_content(html_text):
     try:
         soup = BeautifulSoup(html_text, "html.parser")
-        read_text = soup.findAll(text=True)
-        visible_text = filter(visible_tags, read_text)
-        text = " ".join(t.strip() for t in visible_text)
-        hrefs = [tag.get("href") for tag in soup.findAll("a", href=True)]
-        srcs = [tag.get("src") for tag in soup.findAll(src=True)]
-        text += " " + " ".join(hrefs + srcs)
+        hrefs, srcs, visible_text, prose_text = [], [], [], []
+        linked_tags = set()
+        for node in soup.descendants:
+            in_link = id(node.parent) in linked_tags
+            if isinstance(node, Tag):
+                if node.name == "a" and node.has_attr("href"):
+                    hrefs.append(node["href"])
+                    in_link = True
+                if in_link:
+                    linked_tags.add(id(node))
+                if node.has_attr("src"):
+                    srcs.append(node["src"])
+            elif isinstance(node, NavigableString) and visible_tags(node):
+                piece = node.strip()
+                visible_text.append(piece)
+                # The href owns URL discovery for a link; its label can still contain other IOCs.
+                if not in_link:
+                    prose_text.append(piece)
+        text = " ".join(visible_text)
+        url_text = " ".join(prose_text)
     except Exception as e:
-        return phantom.APP_ERROR, f"Error parsing html: {e!s}", None
-    return phantom.APP_SUCCESS, None, text
+        return phantom.APP_ERROR, f"Error parsing html: {e!s}", None, None, ()
+    return phantom.APP_SUCCESS, None, text, url_text, hrefs + srcs
 
 
 def parse_link_contents(base_connector, resp_content):
@@ -57,8 +71,10 @@ def parse_link_contents(base_connector, resp_content):
 
 def parse_file(base_connector, file_contents, file_type):
     """type: (BaseConnector, ActionResult, str) -> bool, list"""
+    url_text = None
+    link_destinations = ()
     if file_type == "html":
-        ret_val, msg, raw_text = _html_to_text(file_contents)
+        ret_val, msg, raw_text, url_text, link_destinations = _html_content(file_contents)
     elif file_type == "txt":
         ret_val = phantom.APP_SUCCESS
         msg = None
@@ -74,7 +90,7 @@ def parse_file(base_connector, file_contents, file_type):
 
     tiocp = TextIOCParser(patterns=patterns)
     try:
-        artifacts = tiocp.parse_to_artifacts(raw_text)
+        artifacts = tiocp.parse_to_artifacts(raw_text, url_text=url_text, link_destinations=link_destinations)
     except Exception as e:
         msg = f"Error parsing text: {e!s}"
         return phantom.APP_ERROR, msg, None

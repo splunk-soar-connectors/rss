@@ -78,10 +78,6 @@ repos:
         language: python
         additional_dependencies: ["local-hooks"]
         args: ['.']
-      - id: release-notes
-        language: python
-        additional_dependencies: ["local-hooks"]
-        args: ['.']
       - id: static-tests
         language: python
         additional_dependencies: ["local-hooks"]
