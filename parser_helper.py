@@ -20,7 +20,6 @@ import phantom.app as phantom
 from bs4 import BeautifulSoup
 from bs4.element import Comment, NavigableString, Tag
 
-
 MAGIC_FORMATS = [(re.compile("^HTML "), "html"), (re.compile("(ASCII|Unicode) text"), "txt")]
 
 
