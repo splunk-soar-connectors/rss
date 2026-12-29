@@ -31,7 +31,17 @@ _container_common = {
     "run_automation": False  # Don't run any playbooks, when this artifact is added
 }
 
-PROSE_WRAPPERS = {'"': '"', "'": "'", "`": "`", "<": ">", "(": ")", "[": "]", "{": "}", "“": "”", "‘": "’"}
+PROSE_WRAPPERS = {
+    '"': '"',
+    "'": "'",
+    "`": "`",
+    "<": ">",
+    "(": ")",
+    "[": "]",
+    "{": "}",
+    "“": "”",
+    "‘": "’",
+}
 PROSE_QUOTES = ('"', "'", "`", "“", "‘")
 PROSE_QUOTE_CLOSERS = tuple(PROSE_WRAPPERS[quote] for quote in PROSE_QUOTES)
 PROSE_OPENERS = "".join(PROSE_WRAPPERS)
@@ -133,7 +143,7 @@ def _balanced_delimiters(url, delimiters, opener):
 
 def _clean_url(url):
     start = 0
-    while url[start:start + 1] in PROSE_WRAPPERS:
+    while url[start : start + 1] in PROSE_WRAPPERS:
         if start == MAX_PROSE_WRAPPERS:
             return None
         start += 1
@@ -143,14 +153,14 @@ def _clean_url(url):
         url = url.rstrip(".,;:!?")
         if not url.endswith(closers):
             return None
-        candidate = url[start:-len(closers)]
+        candidate = url[start : -len(closers)]
         if openers[-1] in PROSE_QUOTES:
             return None if candidate.endswith(closers[0]) else candidate
     else:
         if COMBINED_PROSE_URL.search(url):
             return None
         candidate = url.rstrip(".,")
-        suffix = url[len(candidate):]
+        suffix = url[len(candidate) :]
         if "," in suffix or (suffix and ("?" in url or "#" in url)):
             return None
         if suffix and candidate.endswith("/"):
@@ -158,7 +168,9 @@ def _clean_url(url):
                 return None
             candidate = url
     inner_angle = openers.endswith("<")
-    if candidate.endswith(PROSE_QUOTE_CLOSERS) and not (inner_angle and candidate.endswith(("'", "’"))):
+    if candidate.endswith(PROSE_QUOTE_CLOSERS) and not (
+        inner_angle and candidate.endswith(("'", "’"))
+    ):
         return None
     if candidate.endswith("]") and not _balanced_delimiters(candidate, PROSE_BRACKETS, "["):
         return None
@@ -193,7 +205,9 @@ def _encode_dns_host(host):
                 encoded = label.encode("ascii") if label.isascii() else idna.alabel(label)
             encoded_labels.append(encoded)
             decoded_labels.append(decoded)
-        if any(bidirectional(char) in ("R", "AL", "AN") for label in decoded_labels for char in label):
+        if any(
+            bidirectional(char) in ("R", "AL", "AN") for label in decoded_labels for char in label
+        ):
             for label in decoded_labels:
                 idna.check_bidi(label, check_ltr=True)
         return b".".join(encoded_labels)
@@ -206,14 +220,23 @@ def _is_valid_url(url):
     authority = _url_authority(url)
     if authority is None:
         return False
-    if url.count("#") > 1 or INVALID_URI_CHARACTER.search(url) or INVALID_PERCENT_ESCAPE.search(url):
+    if (
+        url.count("#") > 1
+        or INVALID_URI_CHARACTER.search(url)
+        or INVALID_PERCENT_ESCAPE.search(url)
+    ):
         return False
     if not url.isprintable():
         # Hostname joiners still need IDNA context checks. Userinfo must be printable.
         userinfo, _, host_port = authority.rpartition("@")
-        if (userinfo and not userinfo.isprintable()) or not host_port.translate(UNICODE_JOINERS).isprintable():
+        if (userinfo and not userinfo.isprintable()) or not host_port.translate(
+            UNICODE_JOINERS
+        ).isprintable():
             return False
-        if len(url) > len(authority) and not url[len(authority):].translate(UNICODE_JOINERS).isprintable():
+        if (
+            len(url) > len(authority)
+            and not url[len(authority) :].translate(UNICODE_JOINERS).isprintable()
+        ):
             return False
     try:
         parts = urlsplit(authority)
@@ -228,11 +251,15 @@ def _is_valid_url(url):
         else:
             # Preserve the original spelling for IDNA mapping and validation.
             host = unquote(host_port.partition(":")[0], errors="strict")
-            if not host.translate(UNICODE_JOINERS).isprintable() or HOST_DELIMITERS.search(normalize("NFKC", host)):
+            if not host.translate(UNICODE_JOINERS).isprintable() or HOST_DELIMITERS.search(
+                normalize("NFKC", host)
+            ):
                 return False
             encoded_host = _encode_dns_host(host)
             encoded_labels = encoded_host.split(b".")
-            if len(encoded_host) > 253 or not all(DNS_LABEL.fullmatch(label) for label in encoded_labels):
+            if len(encoded_host) > 253 or not all(
+                DNS_LABEL.fullmatch(label) for label in encoded_labels
+            ):
                 return False
             if len(encoded_labels) == 4 and all(label.isdigit() for label in encoded_labels):
                 IPv4Address(encoded_host.decode("ascii"))
@@ -283,7 +310,12 @@ class TextIOCParser:
             "pattern": EMAIL_REGEX,
             "name": "Email Artifact",
             "subtypes": [
-                {"cef": "domain", "name": "Domain Artifact", "callback": lambda x: x[x.rfind("@") + 1 :], "validator": lambda x: not _is_ip(x)}
+                {
+                    "cef": "domain",
+                    "name": "Domain Artifact",
+                    "callback": lambda x: x[x.rfind("@") + 1 :],
+                    "validator": lambda x: not _is_ip(x),
+                }
             ],
         },
         {
@@ -291,7 +323,12 @@ class TextIOCParser:
             "pattern": EMAIL_REGEX2,
             "name": "Email Artifact",
             "subtypes": [
-                {"cef": "domain", "name": "Domain Artifact", "callback": lambda x: x[x.rfind("@") + 1 :], "validator": lambda x: not _is_ip(x)}
+                {
+                    "cef": "domain",
+                    "name": "Domain Artifact",
+                    "callback": lambda x: x[x.rfind("@") + 1 :],
+                    "validator": lambda x: not _is_ip(x),
+                }
             ],
         },
     ]

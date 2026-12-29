@@ -44,7 +44,11 @@ class RetVal(tuple):
 
 
 def _sanitize_display_text(value):
-    return "".join(character for character in value if character != "\x00" and unicodedata.category(character) != "Cf")
+    return "".join(
+        character
+        for character in value
+        if character != "\x00" and unicodedata.category(character) != "Cf"
+    )
 
 
 def _validate_public_http_url(url):
@@ -55,11 +59,15 @@ def _validate_public_http_url(url):
         raise ValueError("URL must contain a hostname without credentials")
 
     try:
-        addresses = socket.getaddrinfo(parsed_url.hostname, parsed_url.port, type=socket.SOCK_STREAM)
+        addresses = socket.getaddrinfo(
+            parsed_url.hostname, parsed_url.port, type=socket.SOCK_STREAM
+        )
     except (OSError, ValueError) as e:
         raise ValueError("URL hostname could not be resolved") from e
 
-    if not addresses or any(not ipaddress.ip_address(address[4][0]).is_global for address in addresses):
+    if not addresses or any(
+        not ipaddress.ip_address(address[4][0]).is_global for address in addresses
+    ):
         raise ValueError("URL hostname must resolve only to public addresses")
 
 
@@ -179,18 +187,28 @@ class RssConnector(BaseConnector):
             self._max_containers = param.get("container_count", 1)
             self._max_artifacts = param.get("artifact_count", 10)
 
-            if not (self.is_positive_int(self._max_containers) and self.is_positive_int(self._max_artifacts)):
-                return self.set_status(phantom.APP_ERROR, rc.RSS_ARTIFACTS_CONTAINERS_VALIDATION_FAILED)
+            if not (
+                self.is_positive_int(self._max_containers)
+                and self.is_positive_int(self._max_artifacts)
+            ):
+                return self.set_status(
+                    phantom.APP_ERROR, rc.RSS_ARTIFACTS_CONTAINERS_VALIDATION_FAILED
+                )
 
             self._max_containers = int(self._max_containers)
             self._max_artifacts = int(self._max_artifacts)
 
         self.save_progress(
             "Parsing {} entries from {}".format(
-                "all" if self._max_containers == 0 else f"up to {self._max_containers} new", self._feed["feed"]["title"]
+                "all" if self._max_containers == 0 else f"up to {self._max_containers} new",
+                self._feed["feed"]["title"],
             )
         )
-        self.save_progress("Saving {} artifacts per entry".format("all" if self._max_artifacts == 0 else self._max_artifacts))
+        self.save_progress(
+            "Saving {} artifacts per entry".format(
+                "all" if self._max_artifacts == 0 else self._max_artifacts
+            )
+        )
 
         try:
             last_checked_entry = self._state["last_checked_entry"]
@@ -210,7 +228,8 @@ class RssConnector(BaseConnector):
         new_entries = [
             entry
             for entry in self._feed.entries
-            if mktime(entry.published_parsed) <= now and not self._cmp_with_last_checked_entry(entry, last_checked_entry)
+            if mktime(entry.published_parsed) <= now
+            and not self._cmp_with_last_checked_entry(entry, last_checked_entry)
         ]
         new_entries.sort(key=lambda entry: mktime(entry.published_parsed))
         if self._max_containers:
@@ -227,7 +246,9 @@ class RssConnector(BaseConnector):
             try:
                 # Get html page
                 _validate_public_http_url(entry.link)
-                request = urllib.request.Request(entry.link, headers={"User-Agent": "Chrome 41.0.2227.0"})
+                request = urllib.request.Request(
+                    entry.link, headers={"User-Agent": "Chrome 41.0.2227.0"}
+                )
                 opener = urllib.request.build_opener(_PublicHTTPRedirectHandler())
                 with opener.open(request, timeout=rc.RSS_DEFAULT_TIMEOUT) as response:
                     resp_content = _read_bounded_response(response)
@@ -316,7 +337,9 @@ class RssConnector(BaseConnector):
         self._ignore_cterrors = config.get("ignore_cterrors", False)
         self.save_html = config.get("save_file", False)
 
-        if not (self.is_positive_int(self._max_containers) and self.is_positive_int(self._max_artifacts)):
+        if not (
+            self.is_positive_int(self._max_containers) and self.is_positive_int(self._max_artifacts)
+        ):
             self.is_test_connectivity()
             return self.set_status(phantom.APP_ERROR, rc.RSS_ARTIFACTS_CONTAINERS_VALIDATION_FAILED)
 
@@ -345,7 +368,9 @@ if __name__ == "__main__":
     argparser.add_argument("input_test_json", help="Input Test JSON file")
     argparser.add_argument("-u", "--username", help="username", required=False)
     argparser.add_argument("-p", "--password", help="password", required=False)
-    argparser.add_argument("-v", "--verify", action="store_true", help="verify", required=False, default=False)
+    argparser.add_argument(
+        "-v", "--verify", action="store_true", help="verify", required=False, default=False
+    )
 
     args = argparser.parse_args()
     session_id = None
@@ -363,7 +388,9 @@ if __name__ == "__main__":
     if username and password:
         try:
             print("Accessing the Login page")
-            r = requests.get("https://127.0.0.1/login", verify=verify, timeout=rc.RSS_DEFAULT_TIMEOUT)
+            r = requests.get(
+                "https://127.0.0.1/login", verify=verify, timeout=rc.RSS_DEFAULT_TIMEOUT
+            )
             csrftoken = r.cookies["csrftoken"]
 
             data = dict()
@@ -376,7 +403,13 @@ if __name__ == "__main__":
             headers["Referer"] = "https://127.0.0.1/login"
 
             print("Logging into Platform to get the session id")
-            r2 = requests.post("https://127.0.0.1/login", verify=verify, data=data, headers=headers, timeout=rc.RSS_DEFAULT_TIMEOUT)
+            r2 = requests.post(
+                "https://127.0.0.1/login",
+                verify=verify,
+                data=data,
+                headers=headers,
+                timeout=rc.RSS_DEFAULT_TIMEOUT,
+            )
             session_id = r2.cookies["sessionid"]
         except Exception as e:
             print("Unable to get session id from the platform. Error: " + str(e))

@@ -90,7 +90,9 @@ def parse_file(base_connector, file_contents, file_type):
 
     tiocp = TextIOCParser(patterns=patterns)
     try:
-        artifacts = tiocp.parse_to_artifacts(raw_text, url_text=url_text, link_destinations=link_destinations)
+        artifacts = tiocp.parse_to_artifacts(
+            raw_text, url_text=url_text, link_destinations=link_destinations
+        )
     except Exception as e:
         msg = f"Error parsing text: {e!s}"
         return phantom.APP_ERROR, msg, None
