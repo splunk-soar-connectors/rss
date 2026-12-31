@@ -155,7 +155,7 @@ class RssConnector(BaseConnector):
         """
         try:
             value = int(value)
-            return True if value >= 0 else False
+            return bool(value >= 0)
         except ValueError:
             return False
 
