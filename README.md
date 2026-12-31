@@ -4,7 +4,7 @@ Publisher: Splunk <br>
 Connector Version: 2.2.7 <br>
 Product Vendor: Generic <br>
 Product Name: RSS <br>
-Minimum Product Version: 6.1.1
+Minimum Product Version: 7.0.0
 
 Ingest IOCs from an RSS Feed
 
