@@ -299,10 +299,9 @@ class RssConnector(BaseConnector):
 
             last_successful_entry = entry
 
-        if not self.is_poll_now():
-            if last_successful_entry is not None:
-                last_checked_entry["timestamp"] = mktime(last_successful_entry.published_parsed)
-                self._state["last_checked_entry"] = last_checked_entry
+        if not self.is_poll_now() and last_successful_entry is not None:
+            last_checked_entry["timestamp"] = mktime(last_successful_entry.published_parsed)
+            self._state["last_checked_entry"] = last_checked_entry
 
         if failure_message:
             return self.set_status(phantom.APP_ERROR, failure_message)
