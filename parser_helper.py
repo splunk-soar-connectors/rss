@@ -26,9 +26,7 @@ MAGIC_FORMATS = [(re.compile("^HTML "), "html"), (re.compile("(ASCII|Unicode) te
 def visible_tags(element):
     if element.parent.name in ["style", "script", "meta"]:
         return False
-    if isinstance(element, Comment):
-        return False
-    return True
+    return not isinstance(element, Comment)
 
 
 def _html_content(html_text):

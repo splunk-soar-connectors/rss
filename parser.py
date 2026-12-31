@@ -126,10 +126,7 @@ def _is_ip(input_ip):
     if ph_utils.is_ip(input_ip):
         return True
 
-    if is_ipv6(input_ip):
-        return True
-
-    return False
+    return bool(is_ipv6(input_ip))
 
 
 def _balanced_delimiters(url, delimiters, opener):

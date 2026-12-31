@@ -165,9 +165,7 @@ class RssConnector(BaseConnector):
         return self.set_status(phantom.APP_SUCCESS, rc.RSS_TEST_CONNECTIVITY_PASSED)
 
     def _cmp_with_last_checked_entry(self, entry, last_checked_entry):
-        if mktime(entry.published_parsed) <= last_checked_entry["timestamp"]:
-            return True
-        return False
+        return bool(mktime(entry.published_parsed) <= last_checked_entry["timestamp"])
 
     def _save_html(self, html_file, name, container_id):
         fd, path = tempfile.mkstemp(dir=Vault.get_vault_tmp_dir(), text=True)
