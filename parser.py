@@ -1,4 +1,4 @@
-# File: parser.py
+# This source file is parser.py.
 #
 # Copyright (c) 2017-2026 Splunk Inc.
 #
