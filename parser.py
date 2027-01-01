@@ -269,7 +269,7 @@ def _is_valid_url(url):
 def is_ipv6(input_ip):
     try:
         socket.inet_pton(socket.AF_INET6, input_ip)
-    except:  # not a valid v6 address
+    except BaseException:  # not a valid v6 address
         return False
 
     return True
